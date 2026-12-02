@@ -49,6 +49,51 @@ def test_list_sort_filter_search_and_pagination(client):
     assert len(client.get("/devices?limit=2&offset=1").json()) == 2
 
 
+def test_search_by_ip_and_combined_filters(client):
+    seed(client)
+    assert len(client.get("/devices?search=10.0.0.2").json()) == 1
+    assert len(
+        client.get("/devices?status=offline&device_type=switch").json()
+    ) == 1
+    assert client.get("/devices?search=NoSuchDevice").json() == []
+
+
+def test_duplicate_device_returns_conflict(client):
+    seed(client, 1)
+    response = client.post(
+        "/devices",
+        json={
+            "name": "Device-0",
+            "device_type": "router",
+            "ip_address": "10.0.0.99",
+            "status": "online",
+        },
+    )
+    assert response.status_code == 409
+    assert "already exists" in response.json()["detail"]
+
+
+def test_invalid_ip_and_device_type(client):
+    assert client.post(
+        "/devices",
+        json={
+            "name": "Bad-IP",
+            "device_type": "router",
+            "ip_address": "not-an-ip",
+            "status": "online",
+        },
+    ).status_code == 422
+    assert client.post(
+        "/devices",
+        json={
+            "name": "Bad-Type",
+            "device_type": "printer",
+            "ip_address": "10.0.0.20",
+            "status": "online",
+        },
+    ).status_code == 422
+
+
 @pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1"])
 def test_invalid_pagination(client, query):
     response = client.get(f"/devices?{query}")

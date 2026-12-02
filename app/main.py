@@ -2,9 +2,10 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 from uuid import uuid4
 
-from fastapi import FastAPI, Header, Query, Depends
+from fastapi import FastAPI, HTTPException, Query, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db, initialize_database
@@ -50,11 +51,16 @@ def list_devices(
 ):
     statement = select(Device)
     if status:
-        statement = statement.where(Device.status == status)
+        statement = statement.where(Device.status == status.lower())
     if device_type:
-        statement = statement.where(Device.device_type == device_type)
+        statement = statement.where(Device.device_type == device_type.lower())
     if search:
-        statement = statement.where(Device.name.ilike(f"%{search}%"))
+        statement = statement.where(
+            or_(
+                Device.name.ilike(f"%{search}%"),
+                Device.ip_address.ilike(f"%{search}%"),
+            )
+        )
 
     statement = statement.order_by(Device.device_id)
     if limit is None:
@@ -72,12 +78,19 @@ def list_devices(
 @app.post("/devices", response_model=DeviceResponse, status_code=201)
 def create_device(payload: DeviceCreate, db: Session = Depends(get_db)):
     device = Device(
-        name=payload.name,
-        device_type=payload.device_type,
-        ip_address=payload.ip_address,
+        name=payload.name.strip(),
+        device_type=payload.device_type.lower(),
+        ip_address=str(payload.ip_address),
         status=payload.status,
     )
     db.add(device)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="A device with this name or IP address already exists",
+        ) from exc
     db.refresh(device)
     return device
